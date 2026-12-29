@@ -1,0 +1,19 @@
+# Keep position data, autopilot logs and local analysis out of Git.
+data/private/
+artifacts/
+*.BIN
+*.bin
+*.tlog
+*.rlog
+*.ulg
+*.npz
+*.param
+__pycache__/
+*.py[cod]
+.venv/
+.local/
+*.part
+*.bundle
+DRISHTI_IMPLEMENTATION_PLAN.md
+PROJECT_CONTEXT.md
+AGENTS.md
