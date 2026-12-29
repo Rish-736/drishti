@@ -30,12 +30,17 @@ Tested with Python 3.13. The tests use synthetic fixtures and require no hardwar
 ```sh
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
-python tools/log_fetch.py --list data/private/survey
-python tools/log_inventory.py data/private --out artifacts/inventory.csv
-python tools/bench_report.py data/private/00000001.BIN --start 30 --seconds 600
-python tools/offline_replay.py data/private/00000001.BIN --receiver 1 --start 30 --duration 600 --onset 60
+python tools/log_inventory.py /d/APM/LOGS --out artifacts/inventory.csv
+python tools/flight_segments.py data/private/flights/*.BIN --out artifacts/segments.json
+python tools/replay_sweep.py artifacts/segments.json data/private/flights --csv artifacts/replay-sweep.csv
+python tools/bench_report.py data/private/flights/00000156.BIN --start 676.2 --seconds 83
+python tools/log_fetch.py --list data/private/survey      # only if the card cannot be removed
 ```
 
+Read the card in a card reader when you can. Mounted directly it inventories all 161 logs in 5 seconds and copies at disk speed; the same work over MAVFTP runs at about 11 kB/s, which is 62 hours for a 2.4 GB card. The MAVFTP path exists for when the airframe cannot be opened.
+
+- **Segments** reads a complete file and reports each armed window: duration, modes, height rise, powered time, and per-receiver fix rates. This is what decides whether a log contains a flight.
+- **Sweep** runs the paired position experiments over every flight segment and writes one row per flight. It picks the GNSS instance from the recording rather than assuming one, because the working receiver is logged as `GPS.0` on older flights and `GPS.1` on newer ones.
 - **Fetch** copies logs off the flight controller's SD card over MAVFTP. It sends only the OpenFileRO, ReadFile and TerminateSession opcodes, refuses to start unless the autopilot reports a disarmed heartbeat, and aborts if the vehicle arms mid-transfer. Transfers resume from a partial file, which matters because single logs on this card reach 254 MB. Throughput over USB is about 11 kB/s.
 - **Inventory** screens short windows at three interior file offsets and near the end. It flags coincident throttle and height as candidate flight evidence. Sparse samples can miss flight segments. Confirm candidates with complete logs.
 - **Bench report** measures sample rates, gaps, IMU variation, attitude stability and GNSS scatter around the session median. Use a stationary window. Absolute position accuracy requires an independent reference.
@@ -45,9 +50,9 @@ python tools/offline_replay.py data/private/00000001.BIN --receiver 1 --start 30
 
 A ten-minute indoor Pixhawk 6X bench recording contained 15,000 logged samples per IMU at 25 Hz. The Holybro M10 reported 3D fixes in 2,862 of 3,000 GPS records. The largest horizontal distance from the median 3D position reached 314.8 m. This provides a degraded-reception control for future tests. It does not establish spoofing.
 
-## First recorded flight
+## Recorded flights
 
-The card held 161 logs totalling 2.53 GB. Sampled screening shortlisted eight flight candidates. Log 156 was then retrieved in full and confirmed: ArduCopter 4.7.3 on a Pixhawk 6X, QUAD/X frame, armed for 83.2 s, flown through AUTO and then LAND, with a land-complete event 0.5 s before disarm. Throttle stayed above 0.12 for 66 s and the estimated height peaked at 11.9 m.
+The card holds 161 logs totalling 2.4 GB. Log 156 is the reference flight, confirmed in full: ArduCopter 4.7.3 on a Pixhawk 6X, QUAD/X frame, armed for 83.2 s, flown through AUTO and then LAND, with a land-complete event 0.5 s before disarm. Throttle stayed above 0.12 for 66 s and the estimated height peaked at 11.9 m.
 
 Sensor coverage over the armed window:
 
@@ -59,22 +64,38 @@ Sensor coverage over the armed window:
 
 The horizontal scatter of that receiver about the session median was 3.6 m at the median and 5.4 m at the maximum, which includes the vehicle's own movement and so is an upper bound on receiver noise, not a measurement of it.
 
-### Offline position experiments on that flight
+## Offline position experiments across every recorded flight
 
-Three position changes were introduced in software over the recorded fixes, with receiver timestamps held fixed. The comparator here is the introductory one: it uses GNSS alone and flags displacement above 10 m between successive fixes. It is not the inertial monitor.
+Reading the card directly rather than over the telemetry link made a full survey cheap, so the experiments below run over every flight on it rather than one. Segmentation is by recorded evidence: a segment counts as a flight only if the vehicle was armed, held throttle above 0.12 for at least 5 s, and climbed more than 2 m. Throttle alone is a ground run; height alone is barometer drift.
 
-| Introduced change | Outcome | Peak added error |
+That yields **21 armed segments across 17 logs: 16 flights and 5 ground runs**, of which 14 flights carry usable GNSS — 28.4 minutes of flight and 8,518 fixes. Tracks range from a 4 m shuffle to a 219 m sortie.
+
+Three position changes were introduced in software over the recorded fixes, with receiver timestamps held fixed. The comparator is the introductory one: GNSS alone, flagging displacement above 10 m between successive fixes. It is not the inertial monitor.
+
+| Introduced change | Flights detected | Added error when missed |
 |---|---|---:|
-| None (control) | quiet over 414 eligible fix pairs | 0 m |
-| 50 m step | flagged at the first fix after onset, 0.08 s | 50 m |
-| 0.5 m/s ramp | missed | 21.5 m |
-| 25 s position replay | missed | 7.6 m |
+| None (control) | 0 of 14 raised an alert | — |
+| 50 m step | **14 of 14**, latency 0.045–0.227 s | — |
+| 0.5 m/s ramp | **0 of 14** | 4.9–108.2 m |
+| 25 s position replay | **0 of 12 evaluable** | 2.4–36.9 m |
 
-**The slow-drift failure seen in simulation reproduces on recorded hardware data.** At a 5 Hz fix rate a 0.5 m/s ramp moves the reported position by 0.1 m between fixes, so a per-fix displacement gate cannot see it however long it runs.
+**The slow-drift failure reproduces on every recorded flight.** At 5 Hz a 0.5 m/s ramp moves the reported position 0.1 m between fixes, so a per-fix gate cannot see it however far it runs. One flight accumulated 108.2 m of injected error in silence.
 
-The replay result is new and was not visible in simulation. The simulated survey trajectory covered ground, so a 25 s lag displaced the reported position a long way. This flight largely hovered, so the same attack moved it only 7.6 m, below the gate. **How detectable a replay is depends on how far the aircraft actually travelled during the lag**, not on the lag alone.
+### Why the replay is missed, corrected
 
-Two limits on this dataset. The IMU is logged at 25 Hz, not the 100 Hz assumed in the simulation, so a future flight should raise the logging rate before the inertial monitor is evaluated. More importantly, the attitude recorded in this log was produced by an EKF that fused the honest GNSS, so it cannot serve as an independent witness against a change introduced into that same GNSS. A 3-D evaluation needs either an autopilot replay with the modified input, or an attitude solution computed from gyroscope, accelerometer and magnetometer alone.
+An earlier version of this file said the replay was missed because the aircraft hovered, so the added error stayed below the 10 m gate. **That explanation was wrong**, and the cross-flight sweep is what disproved it: log 78 reached 36.9 m of added error — well above the gate — and was still missed.
+
+The real mechanism is that a replay substitutes a *smooth earlier trajectory*. After the first substituted fix, each successive pair moves by whatever the aircraft was doing 25 s ago, which is an ordinary small step. The only discontinuity is the jump at onset, from the current position back to the earlier one. Everything after that is invisible to a per-fix gate however large the error grows.
+
+Measured across the sweep, that onset jump was **0.57 m to 5.81 m, median 1.60 m** — every one below the 10 m gate. That is a mechanism, not a correlation, and it predicts the gate would fire on a vehicle transiting fast enough to be more than 10 m from its 25-s-ago position at the moment of onset. The simulated survey flew exactly such a non-revisiting path, which is why the attack looked detectable there and does not here.
+
+### Limits on this dataset
+
+The IMU is logged at 25 Hz, not the 100 Hz the simulation assumed, so the logging rate should be raised before the inertial monitor is evaluated.
+
+More importantly, the attitude in these logs was produced by an EKF that fused the honest GNSS, so it cannot serve as an independent witness against a change introduced into that same GNSS. A 3-D evaluation needs either an autopilot replay with the modified input, or an attitude solution computed from gyroscope, accelerometer and magnetometer alone.
+
+Sampled screening is a shortlist, not a finding. Three logs it called flight candidates turned out to contain no arming event at all, and one of its height readings came from after disarm. Candidates are confirmed only against complete files.
 
 The 3-D inertial monitor and comparison with autopilot checks remain in development. Raw logs stay private.
 
