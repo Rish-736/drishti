@@ -34,6 +34,7 @@ python tools/log_inventory.py /d/APM/LOGS --out artifacts/inventory.csv
 python tools/flight_segments.py data/private/flights/*.BIN --out artifacts/segments.json
 python tools/replay_sweep.py artifacts/segments.json data/private/flights --csv artifacts/replay-sweep.csv
 python tools/bench_report.py data/private/flights/00000156.BIN --start 676.2 --seconds 83
+python -m unittest discover -s tests -p "test_frames.py" -v        # frame conventions
 python tools/log_fetch.py --list data/private/survey      # only if the card cannot be removed
 ```
 
@@ -88,6 +89,20 @@ An earlier version of this file said the replay was missed because the aircraft 
 The real mechanism is that a replay substitutes a *smooth earlier trajectory*. After the first substituted fix, each successive pair moves by whatever the aircraft was doing 25 s ago, which is an ordinary small step. The only discontinuity is the jump at onset, from the current position back to the earlier one. Everything after that is invisible to a per-fix gate however large the error grows.
 
 Measured across the sweep, that onset jump was **0.57 m to 5.81 m, median 1.60 m** — every one below the 10 m gate. That is a mechanism, not a correlation, and it predicts the gate would fire on a vehicle transiting fast enough to be more than 10 m from its 25-s-ago position at the moment of onset. The simulated survey flew exactly such a non-revisiting path, which is why the attack looked detectable there and does not here.
+
+## Sensor contract
+
+`navcore/` defines what the monitor is allowed to see, and what it is not.
+
+`navcore/frames.py` fixes the conventions once: North-East-Down with down positive, gravity as `[0, 0, +9.80665]`, body frame forward-right-down, and scalar-first body-to-navigation quaternions. Accelerometers measure specific force, so navigation acceleration is `a_ned = R(q) @ f_body + GRAVITY_NED` and a level, stationary vehicle reads `[0, 0, -9.80665]`. Getting that sign backwards gives a 19.6 m/s² bias, which integrates to about a kilometre of error in thirty seconds. Time is integer microseconds on one monotonic origin, converted to seconds only where an integration interval is formed.
+
+`navcore/events.py` splits the records in two. `ImuSample`, `Attitude` and `GnssFix` are inputs a monitor may read; `Report` is what it returns. `Evaluation` holds the unmodified fix, the event label, the onset time and the injected offset, and is never passed to a monitor. `assert_detector_safe` enforces that at the monitor's own entry point rather than in the runner, and a test proves that rebuilding the `Evaluation` with a different label, onset and offset leaves the input stream identical.
+
+`Attitude` carries its provenance, which the recorded logs made necessary. An attitude from `GNSS_AIDED_FILTER` — ArduPilot's EKF3 output, for instance — is not independent of the GNSS under test, so it cannot witness against it. Only `INERTIAL_ONLY` and `SIMULATED_TRUTH` qualify, and `UNKNOWN` is not assumed safe.
+
+Streams merge on actual timestamps. A fix is offered before the inertial data of the same instant, duplicates are dropped so no interval is integrated twice, and a backwards timestamp is raised as a clock reset rather than quietly sorted away. Measured rates are reported from the data rather than taken from the rate that was requested.
+
+Arrays are sealed on construction. They are copies that own their buffers, because freezing a `reshape` view leaves the underlying memory writable through `array.base` — read-only in appearance only.
 
 ### Limits on this dataset
 
