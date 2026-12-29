@@ -35,6 +35,7 @@ python tools/flight_segments.py data/private/flights/*.BIN --out artifacts/segme
 python tools/replay_sweep.py artifacts/segments.json data/private/flights --csv artifacts/replay-sweep.csv
 python tools/bench_report.py data/private/flights/00000156.BIN --start 676.2 --seconds 83
 python -m unittest discover -s tests -p "test_frames.py" -v        # frame conventions
+python -m unittest discover -s tests -p "test_strapdown3d.py" -v   # inertial dead reckoning
 python tools/log_fetch.py --list data/private/survey      # only if the card cannot be removed
 ```
 
@@ -112,7 +113,36 @@ More importantly, the attitude in these logs was produced by an EKF that fused t
 
 Sampled screening is a shortlist, not a finding. Three logs it called flight candidates turned out to contain no arming event at all, and one of its height readings came from after disarm. Candidates are confirmed only against complete files.
 
-The 3-D inertial monitor and comparison with autopilot checks remain in development. Raw logs stay private.
+## Inertial dead reckoning
+
+`detector/strapdown3d.py` is the independent witness. It produces a position from inertial data alone, and no GNSS enters the module: the only inputs it accepts are `ImuSample` and `Attitude`, and the only way a position or velocity gets in is an explicit `set_state` call. Dead reckoning fixes the shape of a trajectory but never its origin, so the origin has to be supplied, and making that a deliberate call is what keeps the inertial estimate from quietly taking its starting point from the channel it is meant to check.
+
+The arithmetic is `a_ned = R(q) @ f_body + GRAVITY_NED` and two integrations. Acceleration is modelled as a straight line across each interval, velocity is the trapezoid of that line, and position is the exact integral of the same line, so the two integrations agree with each other instead of with two different models of the interval.
+
+Almost all of the code is about when that calculation is allowed to run. The estimate is withheld, with a reason code, when there is no attitude, when the attitude is older than 0.25 s, when the producing filter reset, when the sample is marked invalid, and when the interval since the previous sample exceeds 0.25 s. A gap longer than the limit withdraws the estimate entirely and requires re-anchoring, because continuing would produce a confident position with no data behind it.
+
+Two attitude modes are provided because they fail differently. `MEASURED` holds the last attitude sample, so it is only as fresh as the attitude stream. `GYRO_PROPAGATED` carries the attitude forward with the gyroscope, which removes the staleness and adds the gyroscope's own drift.
+
+An attitude whose source is not independent of GNSS is refused unless `allow_gnss_aided_attitude` is set, and the refusal is repeated on every step rather than reported once on arrival.
+
+Measured on a 20 s climbing turn — 20 m radius, 20 s period, 1 m/s climb — with specific force generated analytically:
+
+| Rate | Final position error | Ratio |
+|---|---|---|
+| 50 Hz | 0.4134 mm | — |
+| 100 Hz | 0.1034 mm | 4.00 |
+| 200 Hz | 0.0258 mm | 4.00 |
+| 400 Hz | 0.0065 mm | 4.00 |
+
+Second order, as the scheme predicts. Sixty seconds of perfect static input at 100 Hz drifts exactly zero. Reconstructing the specific force by central-differencing the sampled trajectory instead doubles the error at every rate; that is the fixture's differentiation error, not the integrator's, and the two are measured separately so neither is blamed for the other.
+
+Gyro propagation through a full revolution matches the mode that is handed a fresh attitude at every sample to nine decimal places, and the control for that test — the same flight with the attitude frozen at takeoff — ends 414 m from the truth, which is the error the propagation is preventing.
+
+A constant one-degree tilt error at rest leaks 0.171150 m/s² into horizontal acceleration. A yaw error at level rest leaks nothing, however large, because yaw is a rotation about the gravity vector. Those two facts together are why attitude accuracy, not accelerometer quality, sets how long an inertial estimate stays useful.
+
+Inertial error grows without bound. That is the property the comparison rests on, not a defect: GNSS error is bounded but forgeable, inertial error is unbounded but cannot be forged remotely.
+
+The streaming monitor that compares the two, and the comparison with ArduPilot's own EKF3 innovation test ratios, remain in development. Raw logs stay private.
 
 ---
 
