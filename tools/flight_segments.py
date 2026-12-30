@@ -150,7 +150,7 @@ def describe(streams, start, stop):
     seen = [ident for t, ident in streams["events"] if start <= t < stop]
     flew = bool(powered_s >= MIN_POWERED_S and climb is not None and climb > MIN_HEIGHT_M)
     return dict(
-        arm_s=round(start, 2), disarm_s=round(stop, 2), armed_s=round(stop - start, 2),
+        arm_s=start, disarm_s=stop, armed_s=stop - start,
         verdict="flight" if flew else "ground run",
         powered_s=round(powered_s, 2),
         height_rise_m=round(climb, 2) if climb is not None else None,

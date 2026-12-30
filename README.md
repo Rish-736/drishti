@@ -70,14 +70,14 @@ The horizontal scatter of that receiver about the session median was 3.6 m at th
 
 Reading the card directly rather than over the telemetry link made a full survey cheap, so the experiments below run over every flight on it rather than one. Segmentation is by recorded evidence: a segment counts as a flight only if the vehicle was armed, held throttle above 0.12 for at least 5 s, and climbed more than 2 m. Throttle alone is a ground run; height alone is barometer drift.
 
-That yields **21 armed segments across 17 logs: 16 flights and 5 ground runs**, of which 14 flights carry usable GNSS — 28.4 minutes of flight and 8,518 fixes. Tracks range from a 4 m shuffle to a 219 m sortie.
+That yields **21 armed segments across 17 logs: 16 flights and 5 ground runs**, of which 14 flights carry usable GNSS — 28.4 minutes of flight and 8,517 fixes. Tracks range from a 4 m shuffle to a 219 m sortie.
 
 Three position changes were introduced in software over the recorded fixes, with receiver timestamps held fixed. The comparator is the introductory one: GNSS alone, flagging displacement above 10 m between successive fixes. It is not the inertial monitor.
 
 | Introduced change | Flights detected | Added error when missed |
 |---|---|---:|
 | None (control) | 0 of 14 raised an alert | — |
-| 50 m step | **14 of 14**, latency 0.045–0.227 s | — |
+| 50 m step | **14 of 14**, latency 0.040–0.225 s | — |
 | 0.5 m/s ramp | **0 of 14** | 4.9–108.2 m |
 | 25 s position replay | **0 of 12 evaluable** | 2.4–36.9 m |
 
@@ -89,7 +89,7 @@ An earlier version of this file said the replay was missed because the aircraft 
 
 The real mechanism is that a replay substitutes a *smooth earlier trajectory*. After the first substituted fix, each successive pair moves by whatever the aircraft was doing 25 s ago, which is an ordinary small step. The only discontinuity is the jump at onset, from the current position back to the earlier one. Everything after that is invisible to a per-fix gate however large the error grows.
 
-Measured across the sweep, that onset jump was **0.57 m to 5.81 m, median 1.60 m** — every one below the 10 m gate. That is a mechanism, not a correlation, and it predicts the gate would fire on a vehicle transiting fast enough to be more than 10 m from its 25-s-ago position at the moment of onset. The simulated survey flew exactly such a non-revisiting path, which is why the attack looked detectable there and does not here.
+Across the 12 evaluable replays, the distance from the last unmodified fix to the first replayed fix was **0.55 m to 5.77 m, median 1.90 m**. Two other segments lacked complete replay history. These results describe the 10 m comparator only. The 14 usable segments come from 10 files. Keep segments from each file together during validation.
 
 ## Sensor contract
 
@@ -99,7 +99,7 @@ Measured across the sweep, that onset jump was **0.57 m to 5.81 m, median 1.60 m
 
 `navcore/events.py` splits the records in two. `ImuSample`, `Attitude` and `GnssFix` are inputs a monitor may read; `Report` is what it returns. `Evaluation` holds the unmodified fix, the event label, the onset time and the injected offset, and is never passed to a monitor. `assert_detector_safe` enforces that at the monitor's own entry point rather than in the runner, and a test proves that rebuilding the `Evaluation` with a different label, onset and offset leaves the input stream identical.
 
-`Attitude` carries its provenance, which the recorded logs made necessary. An attitude from `GNSS_AIDED_FILTER` — ArduPilot's EKF3 output, for instance — is not independent of the GNSS under test, so it cannot witness against it. Only `INERTIAL_ONLY` and `SIMULATED_TRUTH` qualify, and `UNKNOWN` is not assumed safe.
+`Attitude` carries its provenance, which the recorded logs made necessary. An attitude from `GNSS_AIDED_FILTER` — ArduPilot's EKF3 output, for instance — is not independent of the GNSS under test, so it cannot witness against it. Only `INERTIAL_ONLY` qualifies by default. Simulated truth belongs in evaluation.
 
 Streams merge on actual timestamps. A fix is offered before the inertial data of the same instant, duplicates are dropped so no interval is integrated twice, and a backwards timestamp is raised as a clock reset rather than quietly sorted away. Measured rates are reported from the data rather than taken from the rate that was requested.
 
@@ -140,7 +140,18 @@ Gyro propagation through a full revolution matches the mode that is handed a fre
 
 A constant one-degree tilt error at rest leaks 0.171150 m/s² into horizontal acceleration. A yaw error at level rest leaks nothing, however large, because yaw is a rotation about the gravity vector. Those two facts together are why attitude accuracy, not accelerometer quality, sets how long an inertial estimate stays useful.
 
-Inertial error grows without bound. That is the property the comparison rests on, not a defect: GNSS error is bounded but forgeable, inertial error is unbounded but cannot be forged remotely.
+Inertial drift limits the comparison horizon. Sensor faults, vibration and clock offsets can all cause disagreement.
+
+### Offline DataFlash adapter
+
+```python
+from navcore.dataflash import read_bin
+
+recording = read_bin("data/private/example.BIN", gps=1, imu=0)
+print(recording.counts, recording.rates_hz, recording.skipped)
+```
+
+Select instances explicitly. Optional start_us and stop_us bound a half-open TimeUS window. The first valid 3D fix defines local NED. Invalid coordinates are counted and skipped. ATT is treated as potentially GNSS-aided and has no verified reset history. CAM and TRIG times stay separate from sensor events. Log timestamps alone do not establish physical sensor synchronization.
 
 The streaming monitor that compares the two, and the comparison with ArduPilot's own EKF3 innovation test ratios, remain in development. Raw logs stay private.
 

@@ -59,8 +59,7 @@ class AttitudeSource(enum.Enum):
 
 
 #: Sources that may witness against a GNSS channel. See the class docstring.
-INDEPENDENT_OF_GNSS = frozenset({AttitudeSource.INERTIAL_ONLY,
-                                 AttitudeSource.SIMULATED_TRUTH})
+INDEPENDENT_OF_GNSS = frozenset({AttitudeSource.INERTIAL_ONLY})
 
 
 class IntegrityState(enum.Enum):

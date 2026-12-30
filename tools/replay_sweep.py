@@ -1,7 +1,6 @@
 """Run the offline position experiments across every recorded flight.
 
-One flight proves nothing about an attack's visibility. The replay result on
-log 156 was weak only because that flight hovered, and a single sample cannot
+One flight proves nothing about an attack's visibility. A single recording cannot
 tell a property of the attack from a property of that afternoon. This module
 runs the same paired experiment over every armed segment that `flight_segments`
 called a flight, and reports how far the aircraft actually travelled in each,
@@ -36,7 +35,7 @@ if __package__ in (None, ""):
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools.offline_replay import experiment, positions
+from tools.offline_replay import experiment, positions, variant
 
 REPLAY_LAG_S = 25.0      # must match offline_replay.variant's default
 MIN_FIX_RATE_HZ = 1.0    # below this a per-fix comparator is meaningless
@@ -116,8 +115,16 @@ def displacement_at_onset(fixes, onset, lag=REPLAY_LAG_S):
     had been. How large the error grows afterwards is irrelevant to this gate;
     this jump is what decides detection.
     """
-    gaps = [(t, d) for t, d in _lag_gaps(fixes, lag) if t >= onset]
-    return float(gaps[0][1]) if gaps else None
+    try:
+        observed = tuple(variant(fixes, "replay", onset, lag=lag))
+    except ValueError:
+        return None
+    for previous, current in zip(observed, observed[1:]):
+        if previous.t < onset <= current.t:
+            if current.t - previous.t > 0.6:
+                return None
+            return math.hypot(current.north - previous.north, current.east - previous.east)
+    return None
 
 
 def evaluate(path, segment):
@@ -137,8 +144,8 @@ def evaluate(path, segment):
     return {
         "receiver": receiver,
         "fixes": len(fixes),
-        "window_s": round(duration, 2),
-        "onset_s": round(onset, 2),
+        "window_s": duration,
+        "onset_s": onset,
         "replay_expected": replay_possible,
         "path_length_m": round(distance, 1),
         "bounding_box_diagonal_m": round(spread, 1),

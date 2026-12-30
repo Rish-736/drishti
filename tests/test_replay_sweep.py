@@ -107,7 +107,7 @@ class DistanceTests(unittest.TestCase):
     def test_onset_jump_is_the_first_eligible_pair_after_onset(self):
         fixes = straight(duration=120, hz=5, speed=1.5)
         jump = displacement_at_onset(fixes, onset=60)
-        self.assertAlmostEqual(jump, 1.5 * REPLAY_LAG_S, places=2)
+        self.assertAlmostEqual(jump, 1.5 * (REPLAY_LAG_S - 0.2), places=2)
 
     def test_a_small_onset_jump_can_precede_a_large_divergence(self):
         # Hover for 40 s, then fly north at 3 m/s. An event at t=30 s replays a

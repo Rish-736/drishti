@@ -77,7 +77,7 @@ class ConstructionTests(unittest.TestCase):
 class ProvenanceTests(unittest.TestCase):
     def test_only_gnss_free_sources_may_witness(self):
         self.assertTrue(Attitude(1, LEVEL, AttitudeSource.INERTIAL_ONLY).independent_of_gnss)
-        self.assertTrue(Attitude(1, LEVEL, AttitudeSource.SIMULATED_TRUTH).independent_of_gnss)
+        self.assertFalse(Attitude(1, LEVEL, AttitudeSource.SIMULATED_TRUTH).independent_of_gnss)
         self.assertFalse(
             Attitude(1, LEVEL, AttitudeSource.GNSS_AIDED_FILTER).independent_of_gnss)
         self.assertFalse(Attitude(1, LEVEL, AttitudeSource.UNKNOWN).independent_of_gnss)

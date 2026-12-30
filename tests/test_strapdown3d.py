@@ -414,6 +414,15 @@ class AdmissibilityTests(unittest.TestCase):
 
 
 class StreamTests(unittest.TestCase):
+    def test_future_inputs_are_ineligible(self):
+        for mode in AttitudeMode:
+            monitor = Strapdown3D(mode)
+            monitor.set_state(0, STILL, STILL)
+            monitor.apply_attitude(Attitude(20, IDENTITY_QUAT, AttitudeSource.INERTIAL_ONLY))
+            self.assertFalse(monitor.apply_imu(ImuSample(10, LEVEL_REST, STILL)).valid)
+            monitor.set_state(40, STILL, STILL)
+            self.assertFalse(monitor.apply_imu(ImuSample(30, LEVEL_REST, STILL)).valid)
+
     """Ordering, duplicates, gaps and resets."""
 
     def test_a_duplicate_sample_is_dropped_rather_than_integrated_twice(self):
@@ -473,7 +482,8 @@ class StreamTests(unittest.TestCase):
             Attitude(10_000, IDENTITY_QUAT, AttitudeSource.INERTIAL_ONLY, reset_count=1))
         state = monitor.apply_imu(ImuSample(10_000, LEVEL_REST, STILL))
         self.assertIn(ATTITUDE_RESET, state.reason_codes)
-        self.assertIn(SINGLE_SIDED_STEP, state.reason_codes)
+        self.assertFalse(state.valid)
+        self.assertFalse(monitor.initialised)
         self.assertEqual(state.attitude_reset_count, 1)
 
     def test_the_first_step_after_anchoring_elsewhere_says_it_is_one_sided(self):

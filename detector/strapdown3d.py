@@ -246,6 +246,8 @@ class Strapdown3D:
             # that boundary are not continuous, so the acceleration recorded
             # before it must not be paired with the one after it.
             self._reset_pending = True
+            self._initialised = False
+            self._prev_rate = None
             self._anchor_a = None
             reasons.append(ATTITUDE_RESET)
 
@@ -293,7 +295,7 @@ class Strapdown3D:
         reasons.extend(attitude_reasons)
         if self._q is None or any(r in reasons for r in
                                   (NO_ATTITUDE, STALE_ATTITUDE, ATTITUDE_INVALID,
-                                   GNSS_AIDED_ATTITUDE)):
+                                   GNSS_AIDED_ATTITUDE, ATTITUDE_AHEAD_OF_IMU, ATTITUDE_RESET)):
             self._last_imu_us = t
             self._prev_rate = np.asarray(sample.angular_rate_body_radps, dtype=np.float64)
             self._anchor_a = None
@@ -307,7 +309,9 @@ class Strapdown3D:
             return self._state(t, False, tuple(reasons), attitude_age)
 
         elapsed_us = t - self._state_t_us
-        if elapsed_us <= 0:
+        if elapsed_us < 0:
+            return self._state(t, False, ("state_ahead_of_imu",), attitude_age)
+        if elapsed_us == 0:
             # The state was anchored at or after this sample; there is no
             # interval to integrate yet.
             self._remember(t, sample, acceleration)
@@ -353,6 +357,8 @@ class Strapdown3D:
 
         age = t_us - self._attitude_t_us
         reasons = list(self._attitude_blocked)
+        if age < 0:
+            return reasons + [ATTITUDE_AHEAD_OF_IMU], None
         if self._reset_pending:
             reasons.append(ATTITUDE_RESET)
             self._reset_pending = False
