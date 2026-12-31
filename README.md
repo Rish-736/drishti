@@ -155,6 +155,27 @@ Select instances explicitly. Optional start_us and stop_us bound a half-open Tim
 
 The streaming monitor that compares the two, and the comparison with ArduPilot's own EKF3 innovation test ratios, remain in development. Raw logs stay private.
 
+## Receive-only live capture
+
+`tools/live_capture.py` listens to a connected autopilot and describes what the link carries. It never transmits. The requirement is enforced rather than observed: `seal` replaces `link.write`, `link.mav.send` and the transport's `write`, `sendto` and `send` with calls that raise, so a stream request, a heartbeat or a parameter fetch ends the capture instead of reaching the vehicle. This matters because the usual way to start MAVLink telemetry is to ask for it, and most examples open with a stream request. ArduPilot already streams on USB without being asked, so a passive listener is enough, and anything that has to ask is out of scope by definition.
+
+Rates are measured from arrival times rather than taken from a requested value, because arrival is what a live monitor waits on and the two differ whenever the link buffers. Coordinates stay out of the report; fix status, satellite count, rates and gaps describe the link without describing where the aircraft is. A raw session record is written only when asked for, and only under `data/private/`.
+
+Measured on a Pixhawk 6X running ArduCopter V4.7.3 (d9c5097c) over USB, 60 s, with no ground station connected:
+
+| Input | Stream | Rate | Against a 10 Hz floor |
+|---|---|---|---|
+| Position | `GPS2_RAW` | 1.984 Hz | 5.0x below |
+| Receiver velocity | `GPS2_RAW` | 1.984 Hz | 5.0x below |
+| Inertial | `RAW_IMU`, `SCALED_IMU2`, `SCALED_IMU3` | 1.984 Hz | 5.0x below |
+| Compass | `RAW_IMU`, `SCALED_IMU2`, `SCALED_IMU3` | 1.984 Hz | 5.0x below |
+
+3,546 messages across 31 types. The receiver reported a 3D fix on all 120 reports with a median of 18 satellites, on `GPS2_RAW`; `GPS_RAW_INT` was absent, so the instance that streams raw is not stable here either.
+
+The link is not usable for the two-second comparison as configured. That calculation was measured on inertial data logged at 25 Hz, which is fifty samples in the window; 1.984 Hz gives four, a shortfall of 12.6x. The streams that do arrive at full rate are `GLOBAL_POSITION_INT`, `LOCAL_POSITION_NED`, `AHRS2` and `ATTITUDE`, all of which are the autopilot's own fused solution. They are refused for the reason `navcore.events.AttitudeSource` records for attitude, and the report names them as present and inadmissible rather than omitting them.
+
+With no ground station requesting streams, an autopilot emits whatever its `SRx_` parameters specify. A receive-only monitor cannot change that, because asking is transmitting. So the rate has to be raised once on the ground before flight, or the monitor has to carry its own inertial sensor and not ask the autopilot for inertial data at all. Which of those is correct is not settled by this measurement, but the measurement is what makes it a choice rather than an assumption.
+
 ---
 
 **Rishit Sinha** · Electronics and Communication Engineering · VIT Vellore
