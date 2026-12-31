@@ -19,7 +19,7 @@ def unit(x):
         raise ValueError('invalid orientation reference')
     return x / norm
 
-def analyze(path, seg, floor):
+def analyze(path, seg, floor, *, stride_us=10_000_000, receiver=None):
     arm = int(seg['arm_s'] * 1000000.0)
     end = int(seg['disarm_s'] * 1000000.0)
     reader = DFReader.DFReader_binary(str(path))
@@ -27,7 +27,7 @@ def analyze(path, seg, floor):
     mag = []
     decl = 0.0
     speeds = []
-    receiver = v.choose_receiver(seg)
+    receiver = v.choose_receiver(seg) if receiver is None else receiver
     try:
         while (m := reader.recv_match(type=['PARM', 'IMU', 'MAG', 'GPS'])) is not None:
             if m.get_type() == 'PARM':
@@ -89,14 +89,14 @@ def analyze(path, seg, floor):
         rot = rot * Rotation.from_rotvec((row[4:] - gyro_bias + correction) * dt)
         ts.append(t)
         accel.append(rot.apply(force) + GRAVITY_NED)
-    fixes = [e for e in read_bin(path, gps=v.choose_receiver(seg), imu=0, start_us=arm, stop_us=end).events if isinstance(e, GnssFix) and e.usable]
+    fixes = [e for e in read_bin(path, gps=receiver, imu=0, start_us=arm, stop_us=end).events if isinstance(e, GnssFix) and e.usable]
     if len(fixes) < 4:
         raise ValueError('insufficient usable GPS fixes')
     t, p = v.fix_table(fixes)
     ts = np.array(ts)
     accel = np.array(accel)
     results = []
-    for anchor in np.arange(t[0] + 2000000.0, t[-1] - 2000000.0 + 1, 10000000.0):
+    for anchor in np.arange(t[0] + 2000000.0, t[-1] - 2000000.0 + 1, stride_us):
         mask = (t > anchor) & (t <= anchor + 2000000.0)
         row = {'boot_s': anchor / 1000000.0}
         results.append(row)
